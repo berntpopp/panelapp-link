@@ -1,6 +1,6 @@
 # Keep Docker build contexts small and reproducible.
 
-.git
+.git/
 .github/
 .gitignore
 .gitattributes
@@ -34,6 +34,10 @@ coverage.xml
 
 # Do not ship the built SQLite database into the image; the entrypoint builds it.
 data/
+datasets/
+corpus/
+output/
+outputs/
 *.db
 *.sqlite
 *.sqlite3

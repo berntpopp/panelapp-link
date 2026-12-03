@@ -103,18 +103,23 @@ class RequestCache:
         if inflight is not None:
             telemetry.record_coalesced()
             get_metrics().record_cache("coalesced")
-            data = await inflight
+            data = await asyncio.shield(inflight)
             telemetry.record_fetched(self._cache.fetched_at(key))
             return data
 
-        task: asyncio.Task[Any] = asyncio.ensure_future(
+        task: asyncio.Task[Any] = asyncio.create_task(
             self._fetch_and_cache(key, region, endpoint, fetch)
         )
         self._inflight[key] = task
-        try:
-            return await task
-        finally:
-            self._inflight.pop(key, None)
+
+        def _cleanup(done: asyncio.Task[Any]) -> None:
+            if self._inflight.get(key) is done:
+                self._inflight.pop(key, None)
+            if not done.cancelled():
+                done.exception()
+
+        task.add_done_callback(_cleanup)
+        return await asyncio.shield(task)
 
     async def _fetch_and_cache(
         self,

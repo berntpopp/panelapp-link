@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-03
+
+### Fixed
+
+- Hardened `RequestCache` in-flight coalescing with `asyncio.create_task`, `asyncio.shield`,
+  and a done-callback cleanup so cancelling one caller does not cancel shared upstream fetches
+  or leak unhandled task exceptions (with regression tests in `tests/test_cache.py`).
+
+### Changed
+
+- Removed unused runtime dependencies (`orjson`, `gunicorn`) from `pyproject.toml` and
+  `uv.lock`.
+- Updated `docker/Dockerfile` `python:3.14-slim` base image digest, pinned explicit numeric
+  `uid`/`gid` (`999`) for the `app` user, and expanded `.dockerignore`.
+- Updated vendored conformance checks for RFC 3339 UTC-Z provenance timestamps and Origin
+  validation (§2.5), and streamlined CI workflows (`make lint-all`, pinned `setup-uv`, security
+  job timeouts, removed legacy `release.yml`).
+
 ## [0.11.1] - 2026-11-26
 
 ### Fixed

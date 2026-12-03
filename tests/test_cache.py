@@ -144,3 +144,76 @@ async def test_cache_hit_keeps_the_original_fetch_time() -> None:
     assert first.fetched == second.fetched and len(first.fetched) == 1
     assert telemetry.retrieved_at(second) == telemetry.retrieved_at(first)
     assert telemetry.retrieved_at(first).endswith("Z")
+
+
+async def test_cancelling_leader_lets_coalesced_follower_succeed() -> None:
+    cache = RequestCache(maxsize=16, ttl=60)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def fetch() -> str:
+        nonlocal calls
+        calls += 1
+        started.set()
+        await release.wait()
+        return "SHARED"
+
+    with tel.request_scope("r"):
+        caller_a = asyncio.create_task(cache.get_or_fetch("k", "uk", "panels", fetch))
+        await started.wait()
+        caller_b = asyncio.create_task(cache.get_or_fetch("k", "uk", "panels", fetch))
+        await asyncio.sleep(0)  # let caller_b coalesce on inflight task
+
+        caller_a.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller_a
+
+        release.set()
+        assert await caller_b == "SHARED"
+
+    assert calls == 1
+    assert cache.get("k") == "SHARED"
+    assert "k" not in cache._inflight
+
+
+async def test_cancelling_all_waiters_on_failed_fetch_consumes_exception() -> None:
+    cache = RequestCache(maxsize=16, ttl=60)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, object]] = []
+    prev_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, ctx: unhandled.append(ctx))
+
+    async def failing_fetch() -> str:
+        started.set()
+        await release.wait()
+        raise RuntimeError("upstream failed")
+
+    try:
+        with tel.request_scope("r"):
+            caller = asyncio.create_task(cache.get_or_fetch("k", "uk", "panels", failing_fetch))
+            await started.wait()
+            caller.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await caller
+
+            inflight = cache._inflight["k"]
+            release.set()
+            # Let the background shielded task finish and run its done callback.
+            await asyncio.wait([inflight])
+            await asyncio.sleep(0)
+
+        assert "k" not in cache._inflight
+        assert cache.get("k") is None
+        assert not any("never retrieved" in str(ctx.get("message", "")) for ctx in unhandled)
+
+        # Failed fetch did not poison the cache: a subsequent call re-fetches and succeeds.
+        async def succeeding_fetch() -> str:
+            return "RECOVERED"
+
+        with tel.request_scope("r2"):
+            assert await cache.get_or_fetch("k", "uk", "panels", succeeding_fetch) == "RECOVERED"
+    finally:
+        loop.set_exception_handler(prev_handler)
