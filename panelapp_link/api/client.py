@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import time
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlsplit, urlunsplit
 
@@ -36,6 +37,10 @@ _BACKOFF_MAX_SECONDS = 8.0
 # ceiling and honours ``Retry-After`` (PanelApp sends ``Retry-After: 60``). 403
 # is treated as a hard denial and is never retried.
 _RATE_LIMIT_MAX_SECONDS = 120.0
+# Total time one request may spend across its retries. Every caller of a panel list
+# waits on the same fetch, so ``max_retries`` full ``Retry-After`` waits would hang
+# all of them for minutes; the delay itself is never shortened, only given up on.
+_RETRY_BUDGET_SECONDS = 150.0
 
 # F-17 resource ceilings. All three fail CLOSED (raise ``DownloadError``) rather
 # than truncate: search filters the full panel list, so a silently short list
@@ -98,6 +103,7 @@ class PanelAppRestClient:
         """
         last_exc: Exception | None = None
         last_status: int | None = None
+        give_up_at = time.monotonic() + _RETRY_BUDGET_SECONDS
         for attempt in range(self._config.max_retries + 1):
             retry_after: float | None = None
             try:
@@ -127,17 +133,31 @@ class PanelAppRestClient:
                         raise DownloadError(f"PanelApp returned HTTP {status}.", status_code=status)
                     else:
                         body = await self._read_capped(response)
-                        return json.loads(body)  # type: ignore[no-any-return]
+                        return self._decode_object(body)
             except httpx.TooManyRedirects:
                 raise DisallowedURLError(HTTP_POLICY_ERROR) from None
-            except httpx.TimeoutException, httpx.TransportError:
+            except httpx.RequestError:  # timeout, transport, undecodable body
                 last_exc = DownloadError("PanelApp request failed (network error).")
                 last_status = None
             if attempt < self._config.max_retries:
-                await asyncio.sleep(self._retry_delay(attempt, last_status, retry_after))
+                delay = self._retry_delay(attempt, last_status, retry_after)
+                if time.monotonic() + delay > give_up_at:
+                    break
+                await asyncio.sleep(delay)
         if last_exc is None:  # pragma: no cover - defensive; loop always sets last_exc
             last_exc = DownloadError("PanelApp request failed.", status_code=last_status)
         raise last_exc
+
+    @staticmethod
+    def _decode_object(body: bytes) -> dict[str, Any]:
+        """Decode a JSON object; a maintenance page or other shape is an upstream fault."""
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            raise DownloadError("PanelApp returned a malformed response.") from None
+        if not isinstance(payload, dict):
+            raise DownloadError("PanelApp returned a malformed response.")
+        return payload
 
     @staticmethod
     async def _read_capped(response: httpx.Response) -> bytes:
@@ -191,10 +211,11 @@ class PanelAppRestClient:
                 raise DownloadError("PanelApp pagination exceeded the page ceiling.")
             payload = await self._request(next_url)
             page = payload.get("results")
-            if isinstance(page, list):
-                results.extend(page)
-                if len(results) > _MAX_ROWS:
-                    raise DownloadError("PanelApp pagination exceeded the row ceiling.")
+            if not isinstance(page, list):
+                raise DownloadError("PanelApp returned a page without a result list.")
+            results.extend(page)
+            if len(results) > _MAX_ROWS:
+                raise DownloadError("PanelApp pagination exceeded the row ceiling.")
             next_url = self._safe_next_url(payload.get("next"), base_origin)
         return results
 

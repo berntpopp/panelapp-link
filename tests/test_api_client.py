@@ -530,3 +530,69 @@ async def test_injected_client_is_used() -> None:
     # aclose must not have closed the injected client.
     assert not injected.is_closed
     await injected.aclose()
+
+
+@pytest.mark.parametrize("body", ["<html>maintenance</html>", "[1, 2]", "null"])
+@respx.mock
+async def test_non_object_200_body_is_a_download_error(body: str) -> None:
+    respx.get(f"{BASE}/panels/7/").mock(return_value=httpx.Response(200, text=body))
+    client = PanelAppRestClient(_config())
+    try:
+        with pytest.raises(DownloadError):
+            await client.get_panel(BASE, 7)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.parametrize("payload", [{"next": None}, {"next": None, "results": {"id": 1}}])
+@respx.mock
+async def test_page_without_a_result_list_fails_loud(payload: dict[str, object]) -> None:
+    respx.get(f"{BASE}/panels/").mock(return_value=httpx.Response(200, json=payload))
+    client = PanelAppRestClient(_config())
+    try:
+        with pytest.raises(DownloadError):
+            await client.list_panels(BASE)
+    finally:
+        await client.aclose()
+
+
+@respx.mock
+async def test_undecodable_body_is_a_download_error() -> None:
+    respx.get(f"{BASE}/panels/7/").mock(
+        return_value=httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=_Raw())
+    )
+    client = PanelAppRestClient(_config(max_retries=0))
+    try:
+        with pytest.raises(DownloadError):
+            await client.get_panel(BASE, 7)
+    finally:
+        await client.aclose()
+
+
+class _Raw(httpx.AsyncByteStream):
+    async def __aiter__(self):  # type: ignore[no-untyped-def]
+        yield b"not gzip"
+
+
+@respx.mock
+async def test_retries_stop_at_the_total_time_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A repeated ``Retry-After: 60`` must not hold a call (and its waiters) for minutes."""
+    now = 0.0
+
+    async def _sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr("panelapp_link.api.client.asyncio.sleep", _sleep)
+    monkeypatch.setattr("panelapp_link.api.client.time.monotonic", lambda: now)
+    route = respx.get(f"{BASE}/panels/7/").mock(
+        return_value=httpx.Response(429, headers={"Retry-After": "60"})
+    )
+    client = PanelAppRestClient(_config(max_retries=5))
+    try:
+        with pytest.raises(RateLimitError):
+            await client.get_panel(BASE, 7)
+    finally:
+        await client.aclose()
+    assert route.call_count == 3
+    assert now <= 150

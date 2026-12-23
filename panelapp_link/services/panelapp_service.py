@@ -187,6 +187,12 @@ class PanelAppService:
         )
 
     async def _ensure_generation(self, *, force: bool = False) -> PanelListGeneration:
+        """Return a current generation and date this call by the fetch that filled it."""
+        generation = await self._current_generation(force=force)
+        telemetry.record_fetched(datetime.fromisoformat(generation.created_at))
+        return generation
+
+    async def _current_generation(self, *, force: bool = False) -> PanelListGeneration:
         """Return a current generation, single-flighting acquisition/publication."""
         observed = self._generation
         if not force and observed is not None and time.monotonic() < observed.expires_monotonic:
