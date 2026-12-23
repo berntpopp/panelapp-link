@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.3] - 2026-12-23
+
+### Fixed
+
+- `compare_panels` lists a gene under `only_in` only when exactly one panel has it. With three
+  or more panels, a gene shared by two of them was reported as unique to each.
+- `_meta.retrieved_at` for `search_panels` and `get_panel` now reports when the served panel
+  list was fetched, not the time of the request.
+- A PanelApp HTML/non-object HTTP 200 body, an undecodable body, and a list page without a
+  `results` array are reported as an upstream failure instead of `internal`, and a list page
+  without `results` is no longer silently skipped.
+- Retries of one PanelApp request stop once the next wait would pass 150 seconds in total.
+  Repeated `Retry-After` responses could hold every waiting caller for more than ten minutes.
+
+### Changed
+
+- Updated locked dependencies and the CodeQL action.
+
 ## [0.11.2] - 2026-12-03
 
 ### Fixed
