@@ -78,3 +78,17 @@ async def test_rejects_fewer_than_two_or_region_both() -> None:
         await aggregations.compare_panels(
             svc, [{"panel_id": 1, "region": "both"}, {"panel_id": 2, "region": "uk"}]
         )
+
+
+async def test_only_in_excludes_genes_two_of_three_panels_share() -> None:
+    svc = _StubSvc(
+        {
+            (1, "uk"): [_g("A", "green"), _g("B", "amber")],
+            (2, "uk"): [_g("B", "amber"), _g("C", "green")],
+            (3, "uk"): [_g("D", "green")],
+        }
+    )
+    out = await aggregations.compare_panels(
+        svc, [{"panel_id": i, "region": "uk"} for i in (1, 2, 3)]
+    )
+    assert out["only_in"] == {"1@uk": ["A"], "2@uk": ["C"], "3@uk": ["D"]}

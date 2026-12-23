@@ -141,7 +141,7 @@ async def compare_panels(
     union = sorted(set().union(*per_ref_symbols)) if per_ref_symbols else []
     shared = sorted(s for s in union if all(s in ps for ps in per_ref_symbols))
     only_in = {
-        key: sorted(s for s in ps if not all(s in other for other in per_ref_symbols))
+        key: sorted(s for s in ps if sum(s in other for other in per_ref_symbols) == 1)
         for key, ps in zip(keys, per_ref_symbols, strict=True)
     }
 

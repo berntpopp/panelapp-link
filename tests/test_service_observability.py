@@ -312,3 +312,15 @@ async def test_cancelled_replacement_waiter_does_not_return_expired_generation()
     await waiter
     assert client.uk_panel_calls == 3
     assert service._generation is not old_generation
+
+
+async def test_cached_panel_list_reports_its_own_fetch_time(live_service: PanelAppService) -> None:
+    """Response-Envelope v1.2: a list served from the held generation is as old as its fetch."""
+    await live_service.search_panels(query="", region="uk")
+    assert live_service._generation is not None
+    live_service._generation = replace(
+        live_service._generation, created_at="2026-01-02T03:04:05.678901Z"
+    )
+    with tel.request_scope("warm") as scope:
+        await live_service.search_panels(query="", region="uk")
+    assert tel.retrieved_at(scope) == "2026-01-02T03:04:05Z"
