@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.4] - 2026-12-28
+
+### Changed
+
+- Migrated `docker/docker-compose.npm.yml` to GeneFoundry Deploy Contract Standard v1:
+  literal project name (`panelapp-link`), unified `${GF_IMAGE:-${PANELAPP_LINK_IMAGE}}`
+  image reference, and external proxy network only (dropped single-service internal network).
+
 ## [0.11.3] - 2026-12-23
 
 ### Fixed

@@ -60,3 +60,23 @@ def test_release_compose_files_never_declare_user() -> None:
             assert "user" not in service, (
                 f"{relative_path}: service {name!r} declares user, but the release gate forbids it"
             )
+
+
+def test_npm_overlay_conforms_to_deploy_contract_v1() -> None:
+    declared = json.loads((REPO_ROOT / "container-release.json").read_text())
+    assert declared["service"]["deployed_compose_files"] == ["docker/docker-compose.npm.yml"]
+
+    raw_text = (REPO_ROOT / "docker/docker-compose.npm.yml").read_text()
+    assert "!reset" not in raw_text
+    assert "!override" not in raw_text
+
+    compose = _load_compose("docker/docker-compose.npm.yml")
+    assert compose["name"] == "panelapp-link"
+
+    service = compose["services"]["panelapp_link"]
+    assert service["image"] == "${GF_IMAGE:-${PANELAPP_LINK_IMAGE}}"
+    assert "build" not in service
+    assert "ports" not in service
+    assert service["networks"] == ["npm_proxy_network"]
+    assert list(compose["networks"]) == ["npm_proxy_network"]
+    assert compose["networks"]["npm_proxy_network"]["external"] is True
