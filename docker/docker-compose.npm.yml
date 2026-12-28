@@ -7,14 +7,16 @@
 # gtex-link / uniprot-link fleet pattern. Pure live-API client (PanelApp UK+AU)
 # with an in-memory cache - no database, no data volume.
 #
-#   docker compose -f docker/docker-compose.npm.yml --env-file .env.docker up -d --build
-name: panelapp-link-npm
+#   docker compose -f docker/docker-compose.npm.yml --env-file .env.docker up -d
+# Literal project name (Deploy Contract v1, C2): isolates this stack from sibling repos.
+name: panelapp-link
 
 services:
   panelapp_link:
-    # Deploy pulls the released, attested image; it never builds from source.
-    # Pin a digest, not a tag: there is no `latest`, and only a digest is immutable.
-    image: ${PANELAPP_LINK_IMAGE:?Set PANELAPP_LINK_IMAGE to ghcr.io/berntpopp/panelapp-link@sha256:<digest>}
+    # C3: one fleet-wide image variable; PANELAPP_LINK_IMAGE stays a fallback for one release.
+    # No `:?` in the fallback (Compose evaluates a nested `:?` even with GF_IMAGE set);
+    # with neither set the image is empty and every Compose command fails.
+    image: ${GF_IMAGE:-${PANELAPP_LINK_IMAGE}}
     pull_policy: missing
     container_name: panelapp-link-npm
     # NO published host ports - NPM handles all routing via the container name.
@@ -58,8 +60,9 @@ services:
     tmpfs:
       # TMPDIR=/tmp/panelapp-link (set in the image) - scratch space.
       - /tmp/panelapp-link:rw,noexec,nosuid,size=64m,mode=1777
+    # Only the external proxy network (Deploy Contract v1, C6): a single-service
+    # project network would take an address pool for nothing.
     networks:
-      - panelapp_link_internal_net
       - npm_proxy_network
     deploy:
       resources:
@@ -84,9 +87,6 @@ services:
     init: true
 
 networks:
-  panelapp_link_internal_net:
-    driver: bridge
-    name: panelapp_link_internal_net
   npm_proxy_network:
     external: true
     name: ${NPM_SHARED_NETWORK_NAME:-npm_default}
